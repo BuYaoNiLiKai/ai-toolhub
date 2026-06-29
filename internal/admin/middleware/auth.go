@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -49,7 +50,7 @@ func GenerateRefreshToken(userID int64, cfg *config.AuthConfig) (string, error) 
 	expiresAt := time.Now().Add(cfg.RefreshExpire)
 	claims := &jwt.RegisteredClaims{
 		Subject:   "refresh",
-		ID:        string(rune(userID)),
+		ID:        fmt.Sprintf("%d", userID),
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		Issuer:    "ai-toolhub",
@@ -110,8 +111,17 @@ func AuthMiddleware(cfg *config.AuthConfig) gin.HandlerFunc {
 // AdminMiddleware 管理员权限中间件
 func AdminMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		role, exists := c.Get("role")
-		if !exists || role.(string) != "admin" {
+		roleVal, exists := c.Get("role")
+		if !exists {
+			c.JSON(http.StatusForbidden, model.APIResponse{
+				Code:    403,
+				Message: "需要管理员权限",
+			})
+			c.Abort()
+			return
+		}
+		role, ok := roleVal.(string)
+		if !ok || role != "admin" {
 			c.JSON(http.StatusForbidden, model.APIResponse{
 				Code:    403,
 				Message: "需要管理员权限",
@@ -140,27 +150,35 @@ func CORSMiddleware() gin.HandlerFunc {
 }
 
 // RateLimitMiddleware 简单限流中间件（基于内存计数器，生产环境应使用Redis）
+// 返回中间件函数和用于停止清理 goroutine 的 stop 函数
 func RateLimitMiddleware(maxRequests int, window time.Duration) gin.HandlerFunc {
 	type clientInfo struct {
-		count    int
+		count       int
 		windowStart time.Time
 	}
 
 	clients := make(map[string]*clientInfo)
 	var mu sync.Mutex
+	done := make(chan struct{})
 
-	// 定期清理
+	// 定期清理过期客户端
 	go func() {
 		ticker := time.NewTicker(window)
-		for range ticker.C {
-			mu.Lock()
-			now := time.Now()
-			for ip, info := range clients {
-				if now.Sub(info.windowStart) > window {
-					delete(clients, ip)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				mu.Lock()
+				now := time.Now()
+				for ip, info := range clients {
+					if now.Sub(info.windowStart) > window {
+						delete(clients, ip)
+					}
 				}
+				mu.Unlock()
+			case <-done:
+				return
 			}
-			mu.Unlock()
 		}
 	}()
 

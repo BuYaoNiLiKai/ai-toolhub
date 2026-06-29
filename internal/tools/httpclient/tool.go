@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,11 +28,41 @@ func New(timeout time.Duration) *Tool {
 				if len(via) >= 5 {
 					return fmt.Errorf("too many redirects")
 				}
+				// 重定向时也检查目标是否为内网地址
+				if isPrivateHost(req.URL.Host) {
+					return fmt.Errorf("redirect to private/internal network is not allowed")
+				}
 				return nil
 			},
 		},
 		timeout: timeout,
 	}
+}
+
+// isPrivateHost 检查主机是否为内网地址
+func isPrivateHost(host string) bool {
+	// 移除端口号
+	hostname, _, err := net.SplitHostPort(host)
+	if err != nil {
+		hostname = host
+	}
+
+	// 检查是否为内网 IP
+	ip := net.ParseIP(hostname)
+	if ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return true
+		}
+		return false
+	}
+
+	// 检查特殊域名
+	lowerHost := strings.ToLower(hostname)
+	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".local") {
+		return true
+	}
+
+	return false
 }
 
 // Definition 返回工具定义
@@ -71,9 +103,18 @@ func (t *Tool) Definition() protocol.Tool {
 
 // Execute 执行HTTP请求
 func (t *Tool) Execute(ctx context.Context, params *protocol.CallToolParams) (*protocol.CallToolResult, error) {
-	url, _ := params.Arguments["url"].(string)
-	if url == "" {
+	rawURL, _ := params.Arguments["url"].(string)
+	if rawURL == "" {
 		return t.errorResult("错误：请提供有效的URL"), nil
+	}
+
+	// SSRF 防护：检查目标 URL 是否指向内网
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return t.errorResult(fmt.Sprintf("错误：无效的URL格式：%v", err)), nil
+	}
+	if isPrivateHost(parsedURL.Host) {
+		return t.errorResult("错误：不允许访问内网地址"), nil
 	}
 
 	method, _ := params.Arguments["method"].(string)
@@ -89,7 +130,7 @@ func (t *Tool) Execute(ctx context.Context, params *protocol.CallToolParams) (*p
 	}
 
 	// 创建请求
-	req, err := http.NewRequestWithContext(ctx, method, url, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
 	if err != nil {
 		return t.errorResult(fmt.Sprintf("创建请求错误：%v", err)), nil
 	}
@@ -119,7 +160,7 @@ func (t *Tool) Execute(ctx context.Context, params *protocol.CallToolParams) (*p
 
 	// 构建结果
 	var result strings.Builder
-	result.WriteString(fmt.Sprintf("HTTP %s %s\n", method, url))
+	result.WriteString(fmt.Sprintf("HTTP %s %s\n", method, rawURL))
 	result.WriteString(fmt.Sprintf("状态码：%d %s\n", resp.StatusCode, resp.Status))
 	result.WriteString(fmt.Sprintf("耗时：%v\n", elapsed))
 	result.WriteString(fmt.Sprintf("响应大小：%d bytes\n\n", len(respBody)))

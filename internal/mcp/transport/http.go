@@ -99,7 +99,11 @@ func (t *HTTPServerTransport) handleStreamableHTTP(w http.ResponseWriter, r *htt
 		resp := t.msgHandler(msg)
 		if resp != nil {
 			w.Header().Set("Content-Type", "application/json")
-			respData, _ := resp.Marshal()
+			respData, err := resp.Marshal()
+			if err != nil {
+				http.Error(w, "failed to marshal response", http.StatusInternalServerError)
+				return
+			}
 			w.Write(respData)
 			return
 		}
@@ -134,9 +138,13 @@ func (t *HTTPServerTransport) handleSSE(w http.ResponseWriter, r *http.Request) 
 		session = t.createSessionWithID(sessionID)
 	}
 
-	// SSE endpoint 端点信息
+	// SSE endpoint 端点信息（自动检测协议）
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
 	endpoint := fmt.Sprintf("%s://%s/mcp/message?session_id=%s",
-		"http", r.Host, sessionID)
+		scheme, r.Host, sessionID)
 	fmt.Fprintf(w, "data: %s\n\n", fmt.Sprintf(`{"endpoint":"%s"}`, endpoint))
 	flusher.Flush()
 

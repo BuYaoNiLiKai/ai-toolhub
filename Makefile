@@ -10,8 +10,11 @@ build: ## 编译项目
 run: ## 运行 MCP Server (stdio模式)
 	go run ./cmd/server
 
-run-http: ## 运行 HTTP 模式（开发中）
+run-http: ## 运行 HTTP 模式
 	go run ./cmd/server -transport=streamable-http
+
+run-admin: ## 运行 Admin 管理后台（含 Web UI）
+	go run ./cmd/admin
 
 test: ## 运行测试
 	go test -v -race -coverprofile=coverage.out ./...

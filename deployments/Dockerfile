@@ -20,7 +20,8 @@ WORKDIR /app
 
 COPY --from=builder /server .
 COPY --from=builder /admin .
-COPY configs/config.example.yaml ./configs/config.yaml
+COPY configs/config.yaml ./configs/config.yaml
+COPY web/ ./web/
 
 EXPOSE 8080 8081
 

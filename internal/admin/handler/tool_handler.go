@@ -39,8 +39,23 @@ func (h *ToolHandler) Create(c *gin.Context) {
 		return
 	}
 
-	userID, _ := c.Get("user_id")
-	tool, err := h.toolService.Create(c.Request.Context(), &req, userID.(int64))
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, model.APIResponse{
+			Code:    401,
+			Message: "用户信息缺失",
+		})
+		return
+	}
+	userID, ok := userIDVal.(int64)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, model.APIResponse{
+			Code:    500,
+			Message: "用户ID类型错误",
+		})
+		return
+	}
+	tool, err := h.toolService.Create(c.Request.Context(), &req, userID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, model.APIResponse{
 			Code:    500,

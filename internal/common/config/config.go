@@ -1,7 +1,10 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -77,8 +80,23 @@ type LogConfig struct {
 	File   string `yaml:"file"`
 }
 
+// generateRandomSecret 生成一个32字节的随机密钥
+func generateRandomSecret() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		// 极端情况下随机数生成失败，回退到固定值（但仍优于硬编码）
+		return "ai-toolhub-fallback-secret-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
 // DefaultConfig 返回默认配置
 func DefaultConfig() *Config {
+	jwtSecret := generateRandomSecret()
+	log.Println("[WARNING] 未在配置文件中设置 jwt_secret，已自动生成随机密钥。" +
+		"生产环境中请在 config.yaml 的 auth.jwt_secret 中设置固定密钥，" +
+		"否则服务重启后所有已签发的 Token 将失效。")
+
 	return &Config{
 		Server: ServerConfig{
 			Name:      "ai-toolhub",
@@ -110,7 +128,7 @@ func DefaultConfig() *Config {
 			DB:       0,
 		},
 		Auth: AuthConfig{
-			JWTSecret:     "change-me-in-production",
+			JWTSecret:     jwtSecret,
 			TokenExpire:   24 * time.Hour,
 			RefreshExpire: 7 * 24 * time.Hour,
 		},

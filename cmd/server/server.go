@@ -20,7 +20,7 @@ type MCPServer struct {
 	lifecycle  *lifecycle.Manager
 	serverInfo protocol.ServerInfo
 	transport  transport.Transport
-	logger     *zap.Logger
+	logger     *zap.SugaredLogger
 }
 
 // NewMCPServer 创建 MCP 服务端
@@ -29,7 +29,7 @@ func NewMCPServer(reg *registry.Registry, lm *lifecycle.Manager, info protocol.S
 		Registry:   reg,
 		lifecycle:  lm,
 		serverInfo: info,
-		logger:     zap.L(),
+		logger:     zap.L().Sugar(),
 	}
 }
 
@@ -50,23 +50,25 @@ func (s *MCPServer) Serve(ctx context.Context, t transport.Transport) error {
 				s.logger.Info("client disconnected")
 				return nil
 			}
-			s.logger.Error("read message error", zap.Error(err))
+			s.logger.Errorw("read message error", "error", err)
 			return err
 		}
 
 		// stdio模式下需要自己写回响应
 		resp := s.HandleMessage(ctx, msg)
 		if resp != nil && s.transport != nil {
-			s.transport.Write(resp)
+			if err := s.transport.Write(resp); err != nil {
+				s.logger.Errorw("failed to write response", "error", err)
+			}
 		}
 	}
 }
 
 // HandleMessage 处理单条消息并返回响应（供HTTP模式使用）
 func (s *MCPServer) HandleMessage(ctx context.Context, msg *protocol.Message) *protocol.Message {
-	s.logger.Debug("received message",
-		zap.String("method", msg.Method),
-		zap.Any("id", msg.ID),
+	s.logger.Debugw("received message",
+		"method", msg.Method,
+		"id", msg.ID,
 	)
 
 	// 通知消息不需要响应
@@ -82,7 +84,10 @@ func (s *MCPServer) HandleMessage(ctx context.Context, msg *protocol.Message) *p
 	}
 
 	if result != nil {
-		resp, _ := protocol.NewResponse(msg.ID, result)
+		resp, respErr := protocol.NewResponse(msg.ID, result)
+		if respErr != nil {
+			return protocol.NewErrorResponse(msg.ID, -32603, respErr.Error(), nil)
+		}
 		return resp
 	}
 
@@ -129,8 +134,8 @@ func (s *MCPServer) handleRequest(ctx context.Context, msg *protocol.Message) (a
 func (s *MCPServer) handleNotification(ctx context.Context, msg *protocol.Message) {
 	switch msg.Method {
 	case protocol.MethodInitialized:
-		s.logger.Info("client initialized",
-			zap.Any("clientInfo", s.lifecycle.ClientInfo()),
+		s.logger.Infow("client initialized",
+			"clientInfo", s.lifecycle.ClientInfo(),
 		)
 
 	case protocol.MethodExit:
@@ -138,7 +143,7 @@ func (s *MCPServer) handleNotification(ctx context.Context, msg *protocol.Messag
 		s.lifecycle.Exit()
 
 	default:
-		s.logger.Debug("unhandled notification", zap.String("method", msg.Method))
+		s.logger.Debugw("unhandled notification", "method", msg.Method)
 	}
 }
 

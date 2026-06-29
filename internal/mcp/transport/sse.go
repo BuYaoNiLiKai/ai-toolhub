@@ -59,7 +59,10 @@ func (t *SSETransport) Write(msg *protocol.Message) error {
 		return fmt.Errorf("marshal message: %w", err)
 	}
 
-	fmt.Fprintf(t.w, "data: %s\n\n", string(data))
+	_, err = fmt.Fprintf(t.w, "data: %s\n\n", string(data))
+	if err != nil {
+		return fmt.Errorf("write sse data: %w", err)
+	}
 	t.flusher.Flush()
 	return nil
 }
@@ -123,7 +126,10 @@ func (t *StreamableHTTPTransport) Write(msg *protocol.Message) error {
 	}
 
 	// 每行一个JSON对象，以换行分隔
-	fmt.Fprintf(t.w, "%s\n", string(data))
+	_, err = fmt.Fprintf(t.w, "%s\n", string(data))
+	if err != nil {
+		return fmt.Errorf("write stream data: %w", err)
+	}
 	t.flusher.Flush()
 	return nil
 }

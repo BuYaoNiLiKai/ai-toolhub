@@ -21,11 +21,18 @@ func NewCallLogRepo(db *gorm.DB) *CallLogRepo {
 
 // Create 创建调用日志
 func (r *CallLogRepo) Create(ctx context.Context, toolName string, userID *int64, params any, result any, isError bool, durationMs int) error {
-	paramsJSON, _ := json.Marshal(params)
+	paramsJSON, err := json.Marshal(params)
+	if err != nil {
+		paramsJSON = []byte("{}")
+	}
 	resultStr := ""
 	if result != nil {
-		resultBytes, _ := json.Marshal(result)
-		resultStr = string(resultBytes)
+		resultBytes, err := json.Marshal(result)
+		if err != nil {
+			resultStr = "{}"
+		} else {
+			resultStr = string(resultBytes)
+		}
 	}
 
 	log := &model.CallLog{
@@ -93,20 +100,24 @@ func (r *CallLogRepo) GetStats(ctx context.Context) (*model.StatsResponse, error
 	r.db.WithContext(ctx).Model(&model.CallLog{}).Select("AVG(duration_ms) as avg").Scan(&avgResult)
 	stats.AvgDurationMs = avgResult.Avg
 
-	// P99耗时（简化计算：取TOP 1%）
+	// P99耗时：取所有调用记录按 duration_ms 降序排列，取第99百分位
 	var durations []int
 	r.db.WithContext(ctx).Model(&model.CallLog{}).
 		Select("duration_ms").
 		Order("duration_ms DESC").
-		Limit(1000).
 		Find(&durations)
 
 	if len(durations) > 0 {
-		idx := len(durations) / 100
-		if idx >= len(durations) {
-			idx = len(durations) - 1
+		// P99 = 升序排列后第 (len * 99 / 100) 位置的值
+		// durations 是降序排列，所以 P99 对应第 (len - len*99/100 - 1) 位置
+		p99Idx := len(durations) - len(durations)*99/100 - 1
+		if p99Idx < 0 {
+			p99Idx = 0
 		}
-		stats.P99DurationMs = durations[idx]
+		if p99Idx >= len(durations) {
+			p99Idx = len(durations) - 1
+		}
+		stats.P99DurationMs = durations[p99Idx]
 	}
 
 	// 工具数量

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/BuYaoNiLiKai/ai-toolhub/internal/common/config"
 	"github.com/BuYaoNiLiKai/ai-toolhub/internal/common/logger"
@@ -102,7 +103,7 @@ func setupTools(cfg *config.Config) *registry.Registry {
 	logger.Info("registered tool: file-operations")
 
 	// HTTP客户端工具
-	httpTool := httpclient.New(30_000_000_000)
+	httpTool := httpclient.New(30 * time.Second)
 	reg.Register(&registry.ToolDef{
 		Tool:    httpTool.Definition(),
 		Handler: httpTool.Execute,
@@ -110,7 +111,7 @@ func setupTools(cfg *config.Config) *registry.Registry {
 	logger.Info("registered tool: http-client")
 
 	// Shell执行工具
-	shellTool := shell.New(10_000_000_000, []string{"echo", "ls", "cat", "pwd", "date", "whoami", "wc", "grep", "head", "tail"})
+	shellTool := shell.New(10*time.Second, []string{"echo", "ls", "cat", "pwd", "date", "whoami", "wc", "grep", "head", "tail"})
 	reg.Register(&registry.ToolDef{
 		Tool:    shellTool.Definition(),
 		Handler: shellTool.Execute,
@@ -171,7 +172,11 @@ func runHTTP(ctx context.Context, server *MCPServer, cfg *config.Config, sigCh c
 		resp := server.HandleMessage(ctx, &msg)
 		if resp != nil {
 			w.Header().Set("Content-Type", "application/json")
-			respData, _ := resp.Marshal()
+			respData, err := resp.Marshal()
+			if err != nil {
+				http.Error(w, "failed to marshal response", http.StatusInternalServerError)
+				return
+			}
 			w.Write(respData)
 			return
 		}
@@ -195,7 +200,7 @@ func runHTTP(ctx context.Context, server *MCPServer, cfg *config.Config, sigCh c
 	go func() {
 		<-sigCh
 		logger.Info("shutting down HTTP server...")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*1000000000)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		httpServer.Shutdown(shutdownCtx)
 		server.Close()

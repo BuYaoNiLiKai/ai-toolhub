@@ -95,17 +95,36 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // @Success 200 {object} model.APIResponse
 // @Router /api/auth/profile [get]
 func (h *AuthHandler) Profile(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	username, _ := c.Get("username")
-	role, _ := c.Get("role")
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, model.APIResponse{
+			Code:    401,
+			Message: "用户信息缺失",
+		})
+		return
+	}
+	userID, ok := userIDVal.(int64)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, model.APIResponse{
+			Code:    500,
+			Message: "用户ID类型错误",
+		})
+		return
+	}
+
+	usernameVal, _ := c.Get("username")
+	username, _ := usernameVal.(string)
+
+	roleVal, _ := c.Get("role")
+	role, _ := roleVal.(string)
 
 	c.JSON(http.StatusOK, model.APIResponse{
 		Code:    200,
 		Message: "success",
 		Data: &model.UserInfo{
-			ID:       userID.(int64),
-			Username: username.(string),
-			Role:     role.(string),
+			ID:       userID,
+			Username: username,
+			Role:     role,
 		},
 	})
 }

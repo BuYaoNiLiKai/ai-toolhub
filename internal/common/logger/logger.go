@@ -57,7 +57,10 @@ func Init(level, format, output string) error {
 // Sync 刷新日志缓冲区
 func Sync() {
 	if L != nil {
-		_ = L.Sync()
+		if err := L.Sync(); err != nil {
+			// Sync 失败通常是因为输出被关闭（如 stderr 被重定向后关闭），
+			// 这在程序退出时是预期行为，静默忽略
+		}
 	}
 }
 
@@ -97,7 +100,12 @@ func testWriter() {
 	if os.Getenv("GO_TEST") != "" {
 		cfg := zap.NewDevelopmentConfig()
 		cfg.OutputPaths = []string{os.TempDir() + "/toolhub-test.log"}
-		logger, _ := cfg.Build()
+		logger, err := cfg.Build()
+		if err != nil {
+			// 测试模式下构建失败，回退到 Nop logger
+			L = zap.NewNop()
+			return
+		}
 		L = logger
 	}
 }
