@@ -1,6 +1,8 @@
 package model
 
 import (
+	"database/sql/driver"
+	"encoding/json"
 	"time"
 )
 
@@ -48,6 +50,34 @@ type ToolConfigJSON struct {
 	Headers    map[string]string `json:"headers,omitempty"`
 	Timeout    int               `json:"timeout,omitempty"`
 	Parameters []ParamDef        `json:"parameters,omitempty"`
+}
+
+// Scan 实现 sql.Scanner 接口（从数据库读取 JSONB）
+func (t *ToolConfigJSON) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
+	var data []byte
+	switch v := value.(type) {
+	case []byte:
+		data = v
+	case string:
+		data = []byte(v)
+	default:
+		return nil
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, t)
+}
+
+// Value 实现 driver.Valuer 接口（写入数据库 JSONB）
+func (t ToolConfigJSON) Value() (driver.Value, error) {
+	if t.Type == "" {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(t)
 }
 
 // ParamDef 参数定义

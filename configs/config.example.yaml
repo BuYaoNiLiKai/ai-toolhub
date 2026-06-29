@@ -1,7 +1,7 @@
 server:
   name: "ai-toolhub"
   version: "1.0.0"
-  transport: "stdio"
+  transport: "stdio"  # stdio | sse | streamable-http
   host: "0.0.0.0"
   port: 8080
 
@@ -19,7 +19,7 @@ database:
   sslmode: "disable"
   max_open_conns: 25
   max_idle_conns: 10
-  conn_max_lifetime: 300000000000
+  conn_max_lifetime: "5m"
 
 redis:
   host: "localhost"
@@ -29,11 +29,11 @@ redis:
 
 auth:
   jwt_secret: "change-me-in-production"
-  token_expire: 86400000000000
-  refresh_expire: 604800000000000
+  token_expire: "24h"
+  refresh_expire: "168h"
 
 log:
   level: "info"
-  format: "json"
-  output: "stdout"
+  format: "json"   # json | text
+  output: "stdout" # stdout | file
   file: ""
