@@ -4,6 +4,8 @@ bin/
 *.dll
 *.so
 *.dylib
+server
+admin
 
 # Test binary
 *.test
