@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -42,50 +44,8 @@ func main() {
 		zap.String("transport", cfg.Server.Transport),
 	)
 
-	// 创建工具注册中心
-	reg := registry.New()
-
-	// 注册内置工具
-
-	// 1. 数据库查询工具
-	if cfg.Database.Host != "" {
-		dbTool, err := database.New(cfg.Database.DSN())
-		if err != nil {
-			logger.Warn("failed to init database tool", zap.Error(err))
-		} else {
-			reg.Register(&registry.ToolDef{
-				Tool:    dbTool.Definition(),
-				Handler: dbTool.Execute,
-			})
-			logger.Info("registered tool: database-query")
-		}
-	}
-
-	// 2. 文件系统工具
-	fsTool := filesystem.New([]string{".", os.TempDir(), os.Getenv("HOME")})
-	reg.Register(&registry.ToolDef{
-		Tool:    fsTool.Definition(),
-		Handler: fsTool.Execute,
-	})
-	logger.Info("registered tool: file-operations")
-
-	// 3. HTTP客户端工具
-	httpTool := httpclient.New(30_000_000_000) // 30秒
-	reg.Register(&registry.ToolDef{
-		Tool:    httpTool.Definition(),
-		Handler: httpTool.Execute,
-	})
-	logger.Info("registered tool: http-client")
-
-	// 4. Shell执行工具
-	shellTool := shell.New(10_000_000_000, []string{"echo", "ls", "cat", "pwd", "date", "whoami", "wc", "grep", "head", "tail"})
-	reg.Register(&registry.ToolDef{
-		Tool:    shellTool.Definition(),
-		Handler: shellTool.Execute,
-	})
-	logger.Info("registered tool: shell-executor")
-
-	logger.Info("all tools registered", zap.Int("count", reg.Count()))
+	// 创建工具注册中心并注册内置工具
+	reg := setupTools(cfg)
 
 	// 创建生命周期管理器
 	serverInfo := protocol.ServerInfo{
@@ -108,15 +68,60 @@ func main() {
 	switch cfg.Server.Transport {
 	case "stdio":
 		runStdio(ctx, server, sigCh)
-	case "sse":
-		runSSE(ctx, server, cfg, sigCh)
-	case "streamable-http":
-		runStreamableHTTP(ctx, server, cfg, sigCh)
+	case "sse", "streamable-http":
+		runHTTP(ctx, server, cfg, sigCh)
 	default:
 		logger.Fatal("unsupported transport", zap.String("transport", cfg.Server.Transport))
 	}
 }
 
+// setupTools 注册所有内置工具
+func setupTools(cfg *config.Config) *registry.Registry {
+	reg := registry.New()
+
+	// 数据库查询工具
+	if cfg.Database.Host != "" {
+		dbTool, err := database.New(cfg.Database.DSN())
+		if err != nil {
+			logger.Warn("failed to init database tool", zap.Error(err))
+		} else {
+			reg.Register(&registry.ToolDef{
+				Tool:    dbTool.Definition(),
+				Handler: dbTool.Execute,
+			})
+			logger.Info("registered tool: database-query")
+		}
+	}
+
+	// 文件系统工具
+	fsTool := filesystem.New([]string{".", os.TempDir(), os.Getenv("HOME")})
+	reg.Register(&registry.ToolDef{
+		Tool:    fsTool.Definition(),
+		Handler: fsTool.Execute,
+	})
+	logger.Info("registered tool: file-operations")
+
+	// HTTP客户端工具
+	httpTool := httpclient.New(30_000_000_000)
+	reg.Register(&registry.ToolDef{
+		Tool:    httpTool.Definition(),
+		Handler: httpTool.Execute,
+	})
+	logger.Info("registered tool: http-client")
+
+	// Shell执行工具
+	shellTool := shell.New(10_000_000_000, []string{"echo", "ls", "cat", "pwd", "date", "whoami", "wc", "grep", "head", "tail"})
+	reg.Register(&registry.ToolDef{
+		Tool:    shellTool.Definition(),
+		Handler: shellTool.Execute,
+	})
+	logger.Info("registered tool: shell-executor")
+
+	logger.Info("all tools registered", zap.Int("count", reg.Count()))
+	return reg
+}
+
+// runStdio stdio模式运行
 func runStdio(ctx context.Context, server *MCPServer, sigCh chan os.Signal) {
 	t := transport.NewStdioTransport()
 	logger.Info("MCP server started (stdio mode)")
@@ -132,13 +137,76 @@ func runStdio(ctx context.Context, server *MCPServer, sigCh chan os.Signal) {
 	}
 }
 
-func runSSE(ctx context.Context, server *MCPServer, cfg *config.Config, sigCh chan os.Signal) {
-	// TODO: 实现 SSE 模式的 HTTP 服务器
-	logger.Info("SSE mode not yet implemented, use streamable-http instead")
-}
+// runHTTP HTTP模式运行（支持 Streamable HTTP 和 SSE）
+func runHTTP(ctx context.Context, server *MCPServer, cfg *config.Config, sigCh chan os.Signal) {
+	httpTransport := transport.NewHTTPServerTransport(cfg.Server.Transport)
 
-func runStreamableHTTP(ctx context.Context, server *MCPServer, cfg *config.Config, sigCh chan os.Signal) {
-	// TODO: 实现 Streamable HTTP 模式的 HTTP 服务器
-	logger.Info("Streamable HTTP mode not yet implemented, use stdio for testing")
-	runStdio(ctx, server, sigCh)
+	// 设置消息处理器：将HTTP消息路由到MCP Server
+	httpTransport.SetMessageHandler(func(msg *protocol.Message) *protocol.Message {
+		return server.HandleMessage(ctx, msg)
+	})
+
+	// 设置HTTP路由
+	mux := http.NewServeMux()
+
+	// MCP端点
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		httpTransport.ServeHTTP(w, r)
+	})
+
+	mux.HandleFunc("/mcp/message", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		// 读取JSON-RPC消息
+		var msg protocol.Message
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			http.Error(w, "invalid JSON-RPC message", http.StatusBadRequest)
+			return
+		}
+
+		// 处理消息
+		resp := server.HandleMessage(ctx, &msg)
+		if resp != nil {
+			w.Header().Set("Content-Type", "application/json")
+			respData, _ := resp.Marshal()
+			w.Write(respData)
+			return
+		}
+
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	// 健康检查
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"status":"ok","transport":"%s","tools":%d}`, cfg.Server.Transport, server.Registry.Count())
+	})
+
+	// 启动HTTP服务器
+	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
+	httpServer := &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+
+	go func() {
+		<-sigCh
+		logger.Info("shutting down HTTP server...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*1000000000)
+		defer cancel()
+		httpServer.Shutdown(shutdownCtx)
+		server.Close()
+	}()
+
+	logger.Info("MCP server started",
+		zap.String("transport", cfg.Server.Transport),
+		zap.String("addr", addr),
+	)
+
+	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logger.Fatal("HTTP server failed", zap.Error(err))
+	}
 }

@@ -16,7 +16,7 @@ import (
 
 // MCPServer MCP 服务端
 type MCPServer struct {
-	registry   *registry.Registry
+	Registry   *registry.Registry
 	lifecycle  *lifecycle.Manager
 	serverInfo protocol.ServerInfo
 	transport  transport.Transport
@@ -26,14 +26,14 @@ type MCPServer struct {
 // NewMCPServer 创建 MCP 服务端
 func NewMCPServer(reg *registry.Registry, lm *lifecycle.Manager, info protocol.ServerInfo) *MCPServer {
 	return &MCPServer{
-		registry:   reg,
+		Registry:   reg,
 		lifecycle:  lm,
 		serverInfo: info,
 		logger:     zap.L(),
 	}
 }
 
-// Serve 启动服务，处理来自传输层的消息
+// Serve 启动服务，处理来自传输层的消息（stdio模式）
 func (s *MCPServer) Serve(ctx context.Context, t transport.Transport) error {
 	s.transport = t
 
@@ -54,12 +54,16 @@ func (s *MCPServer) Serve(ctx context.Context, t transport.Transport) error {
 			return err
 		}
 
-		s.handleMessage(ctx, msg)
+		// stdio模式下需要自己写回响应
+		resp := s.HandleMessage(ctx, msg)
+		if resp != nil && s.transport != nil {
+			s.transport.Write(resp)
+		}
 	}
 }
 
-// handleMessage 处理消息
-func (s *MCPServer) handleMessage(ctx context.Context, msg *protocol.Message) {
+// HandleMessage 处理单条消息并返回响应（供HTTP模式使用）
+func (s *MCPServer) HandleMessage(ctx context.Context, msg *protocol.Message) *protocol.Message {
 	s.logger.Debug("received message",
 		zap.String("method", msg.Method),
 		zap.Any("id", msg.ID),
@@ -68,21 +72,21 @@ func (s *MCPServer) handleMessage(ctx context.Context, msg *protocol.Message) {
 	// 通知消息不需要响应
 	if msg.IsNotification() {
 		s.handleNotification(ctx, msg)
-		return
+		return nil
 	}
 
 	// 请求消息需要响应
 	result, err := s.handleRequest(ctx, msg)
 	if err != nil {
-		errResp := protocol.NewErrorResponse(msg.ID, -32603, err.Error(), nil)
-		s.transport.Write(errResp)
-		return
+		return protocol.NewErrorResponse(msg.ID, -32603, err.Error(), nil)
 	}
 
 	if result != nil {
 		resp, _ := protocol.NewResponse(msg.ID, result)
-		s.transport.Write(resp)
+		return resp
 	}
+
+	return nil
 }
 
 // handleRequest 处理请求
@@ -106,7 +110,7 @@ func (s *MCPServer) handleRequest(ctx context.Context, msg *protocol.Message) (a
 	// 工具方法
 	case protocol.MethodToolsList:
 		return &protocol.ListToolsResult{
-			Tools: s.registry.List(),
+			Tools: s.Registry.List(),
 		}, nil
 
 	case protocol.MethodToolsCall:
@@ -114,7 +118,7 @@ func (s *MCPServer) handleRequest(ctx context.Context, msg *protocol.Message) (a
 		if err := json.Unmarshal(msg.Params, &params); err != nil {
 			return nil, fmt.Errorf("invalid call tool params: %w", err)
 		}
-		return s.registry.Execute(ctx, &params)
+		return s.Registry.Execute(ctx, &params)
 
 	default:
 		return nil, fmt.Errorf("unknown method: %s", msg.Method)
