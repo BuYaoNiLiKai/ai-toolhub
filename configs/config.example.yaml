@@ -1,0 +1,39 @@
+server:
+  name: "ai-toolhub"
+  version: "1.0.0"
+  transport: "stdio"
+  host: "0.0.0.0"
+  port: 8080
+
+admin:
+  host: "0.0.0.0"
+  port: 8081
+
+database:
+  driver: "postgres"
+  host: "localhost"
+  port: 5432
+  user: "toolhub"
+  password: "toolhub123"
+  dbname: "ai_toolhub"
+  sslmode: "disable"
+  max_open_conns: 25
+  max_idle_conns: 10
+  conn_max_lifetime: 300000000000
+
+redis:
+  host: "localhost"
+  port: 6379
+  password: ""
+  db: 0
+
+auth:
+  jwt_secret: "change-me-in-production"
+  token_expire: 86400000000000
+  refresh_expire: 604800000000000
+
+log:
+  level: "info"
+  format: "json"
+  output: "stdout"
+  file: ""
